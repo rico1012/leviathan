@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14365A"/><stop offset="0.62" stop-color="#0A1E35"/><stop offset="1" stop-color="#040B16"/></linearGradient>
+  <radialGradient id="hl" cx="0.5" cy="0.22" r="0.6"><stop offset="0" stop-color="#3FD6E2" stop-opacity="0.30"/><stop offset="1" stop-color="#3FD6E2" stop-opacity="0"/></radialGradient>
+  <linearGradient id="tail" x1="0.5" y1="1" x2="0.5" y2="0"><stop offset="0" stop-color="#2C6FF0"/><stop offset="1" stop-color="#3FEAC6"/></linearGradient>
+  <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0C4470"/><stop offset="1" stop-color="#04101E"/></linearGradient>
+  <clipPath id="t"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+</defs>
+<g clip-path="url(#t)">
+  <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+  <rect x="100" y="100" width="824" height="824" fill="url(#hl)"/>
+  <!-- tail fluke: the two lobes are the branches -->
+  <path d="M 452 790 C 462 700 470 630 478 572 C 440 476 362 398 232 340 C 370 314 462 360 512 436 C 562 360 654 314 792 340 C 662 398 584 476 546 572 C 554 630 562 700 572 790 Z" fill="url(#tail)"/>
+  <!-- soft highlight on the tail -->
+  <path d="M 512 436 C 470 380 390 345 300 340 C 400 366 470 420 500 500 Z" fill="#FFFFFF" fill-opacity="0.10"/>
+  <!-- the fork is a commit -->
+  <circle cx="512" cy="520" r="30" fill="#E9FFFA" stroke="#0A2A45" stroke-opacity="0.35" stroke-width="10"/>
+  <!-- droplets from the tips -->
+  <path d="M 250 392 C 250 376 262 362 262 362 C 262 362 274 376 274 392 A 12 12 0 0 1 250 392 Z" fill="#7DEFE0" fill-opacity="0.85"/>
+  <path d="M 230 452 C 230 440 239 430 239 430 C 239 430 248 440 248 452 A 9 9 0 0 1 230 452 Z" fill="#7DEFE0" fill-opacity="0.55"/>
+  <path d="M 750 392 C 750 376 762 362 762 362 C 762 362 774 376 774 392 A 12 12 0 0 1 750 392 Z" fill="#7DEFE0" fill-opacity="0.85"/>
+  <path d="M 776 452 C 776 440 785 430 785 430 C 785 430 794 440 794 452 A 9 9 0 0 1 776 452 Z" fill="#7DEFE0" fill-opacity="0.55"/>
+  <!-- sea -->
+  <path d="M 100 742 C 260 724 380 760 512 742 C 644 724 764 760 924 742 V 924 H 100 Z" fill="url(#sea)"/>
+  <path d="M 100 742 C 260 724 380 760 512 742 C 644 724 764 760 924 742" fill="none" stroke="#6FE6F4" stroke-opacity="0.55" stroke-width="6"/>
+  <ellipse cx="512" cy="770" rx="150" ry="16" fill="none" stroke="#6FE6F4" stroke-opacity="0.22" stroke-width="5"/>
+  <ellipse cx="512" cy="800" rx="230" ry="22" fill="none" stroke="#6FE6F4" stroke-opacity="0.10" stroke-width="5"/>
+</g>
+<rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#fff" stroke-opacity="0.09" stroke-width="2"/>
+</svg>

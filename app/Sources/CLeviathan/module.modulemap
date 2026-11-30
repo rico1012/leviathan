@@ -1,0 +1,4 @@
+module CLeviathan [system] {
+    header "leviathan.h"
+    export *
+}

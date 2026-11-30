@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Builds the Rust core and the Swift app, then assembles build/Leviathan.app
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CONFIG="${1:-release}"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+
+echo "==> Building Rust core"
+(cd "$ROOT/core" && cargo build --release)
+
+echo "==> Building Swift app ($CONFIG)"
+(cd "$ROOT/app" && swift build -c "$CONFIG")
+BIN="$(cd "$ROOT/app" && swift build -c "$CONFIG" --show-bin-path)/Leviathan"
+
+APP="$ROOT/build/Leviathan.app"
+echo "==> Assembling $APP"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$BIN" "$APP/Contents/MacOS/Leviathan"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Leviathan</string>
+    <key>CFBundleDisplayName</key><string>Leviathan</string>
+    <key>CFBundleIdentifier</key><string>dev.leviathan.app</string>
+    <key>CFBundleExecutable</key><string>Leviathan</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Folder</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key><array><string>public.folder</string></array>
+        </dict>
+    </array>
+</dict>
+</plist>
+PLIST
+codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+echo "==> Done: open \"$APP\""
