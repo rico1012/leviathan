@@ -135,8 +135,19 @@ pub fn layout(commits: &[(Oid, Vec<Oid>)]) -> Vec<(usize, usize, Vec<Edge>, Vec<
         } else {
             let p0 = parents[0];
             if let Some(j) = lanes.iter().position(|l| *l == Some(p0)) {
-                lanes[col] = None;
-                bottom.push(Edge { from: col, to: j, color });
+                if j > col {
+                    // The parent is already expected further right: keep this line
+                    // straight and bring that lane over instead, so first-parent
+                    // history (e.g. main) never drifts sideways.
+                    lanes[col] = Some(p0);
+                    lanes[j] = None;
+                    assigned.push(col);
+                    bottom.push(Edge { from: col, to: col, color });
+                    bottom.push(Edge { from: j, to: col, color: colors[j] });
+                } else {
+                    lanes[col] = None;
+                    bottom.push(Edge { from: col, to: j, color });
+                }
             } else {
                 lanes[col] = Some(p0);
                 assigned.push(col);
@@ -169,6 +180,45 @@ pub fn layout(commits: &[(Oid, Vec<Oid>)]) -> Vec<(usize, usize, Vec<Edge>, Vec<
     out
 }
 
+/// Reorders a topologically sorted prefix of history so each branch's commits stay
+/// together (like `git log --topo-order`): a depth-first walk that follows first
+/// parents and only emits a commit once all of its children are shown. `first_tip`
+/// (the checked-out commit) is emitted first so it gets the leftmost lane.
+pub fn group_branches(commits: &[(Oid, Vec<Oid>)], first_tip: Option<Oid>) -> Vec<usize> {
+    let index: HashMap<Oid, usize> = commits.iter().enumerate().map(|(i, c)| (c.0, i)).collect();
+    let mut pending = vec![0usize; commits.len()];
+    for (_, parents) in commits {
+        for p in parents {
+            if let Some(&j) = index.get(p) { pending[j] += 1; }
+        }
+    }
+    // Tips, newest on top of the stack; the checked-out tip goes on top of all.
+    let mut stack: Vec<usize> = (0..commits.len()).filter(|&i| pending[i] == 0).rev().collect();
+    if let Some(head) = first_tip.and_then(|h| index.get(&h).copied()) {
+        if let Some(k) = stack.iter().position(|&i| i == head) {
+            stack.remove(k);
+            stack.push(head);
+        }
+    }
+    let mut order = Vec::with_capacity(commits.len());
+    let mut emitted = vec![false; commits.len()];
+    while let Some(i) = stack.pop() {
+        if emitted[i] { continue; }
+        emitted[i] = true;
+        order.push(i);
+        // Push later parents first so the first parent is continued next.
+        for p in commits[i].1.iter().rev() {
+            if let Some(&j) = index.get(p) {
+                pending[j] -= 1;
+                if pending[j] == 0 { stack.push(j); }
+            }
+        }
+    }
+    // Anything left (cannot happen for a closed prefix) keeps its original place at the end.
+    order.extend((0..commits.len()).filter(|&i| !emitted[i]));
+    order
+}
+
 pub fn graph(repo: &Repository, limit: usize) -> Result<Value> {
     let mut walk = repo.revwalk()?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
@@ -190,6 +240,10 @@ pub fn graph(repo: &Repository, limit: usize) -> Result<Value> {
     }
 
     let shape: Vec<(Oid, Vec<Oid>)> = commits.iter().map(|c| (c.id(), c.parent_ids().collect())).collect();
+    let head = repo.head().ok().and_then(|h| h.target());
+    let order = group_branches(&shape, head);
+    let commits: Vec<_> = order.iter().map(|&i| commits[i].clone()).collect();
+    let shape: Vec<(Oid, Vec<Oid>)> = order.iter().map(|&i| shape[i].clone()).collect();
     let laid = layout(&shape);
     let refs = ref_labels(repo)?;
 
@@ -260,6 +314,47 @@ mod tests {
         // commit 2 flows back into lane 0 where commit 1 is already expected
         assert_eq!(l[2].3, vec![Edge { from: 1, to: 0, color: 1 }, Edge { from: 0, to: 0, color: 0 }]);
         assert_eq!(l[3].0, 0);
+    }
+
+    #[test]
+    fn branches_are_grouped_and_children_come_first() {
+        // main: 1 - 2 - 5(merge of 4) - 6 ; feature: 2 - 3 - 4 ; input interleaved by date
+        let c = vec![
+            (oid(6), vec![oid(5)]),
+            (oid(5), vec![oid(2), oid(4)]),
+            (oid(4), vec![oid(3)]),
+            (oid(7), vec![oid(2)]), // another branch tip, dated between
+            (oid(3), vec![oid(2)]),
+            (oid(2), vec![oid(1)]),
+            (oid(1), vec![]),
+        ];
+        let order: Vec<u8> = group_branches(&c, Some(oid(6))).iter().map(|&i| c[i].0.as_bytes()[0]).collect();
+        assert_eq!(order[0], 6, "checked-out tip first");
+        let pos = |n: u8| order.iter().position(|&x| x == n).unwrap();
+        assert!(pos(4) + 1 == pos(3), "feature commits stay together");
+        for (id, parents) in &c {
+            for p in parents { assert!(pos(id.as_bytes()[0]) < pos(p.as_bytes()[0]), "child before parent"); }
+        }
+    }
+
+    #[test]
+    fn first_parent_keeps_its_lane() {
+        // 5 merges 4 (side) into main; side branch 4 also merged main's 2 earlier via 3.
+        // Main: 6 -> 2 -> 1. Side: 5(merge 3,2)... laid out so 2 is expected to the right first.
+        let c = vec![
+            (oid(9), vec![oid(8), oid(7)]), // main merge
+            (oid(7), vec![oid(6), oid(5)]), // side: merges main's 5 into side
+            (oid(6), vec![oid(4)]),         // side
+            (oid(8), vec![oid(5)]),         // main
+            (oid(5), vec![oid(4)]),         // main
+            (oid(4), vec![]),
+        ];
+        let l = layout(&c);
+        let col = |id: u8| l[c.iter().position(|x| x.0 == oid(id)).unwrap()].0;
+        assert_eq!(col(9), 0);
+        assert_eq!(col(8), 0);
+        assert_eq!(col(5), 0, "main stays in lane 0 even though 5 was first expected by the side branch");
+        assert_eq!(col(4), 0);
     }
 
     #[test]

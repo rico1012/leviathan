@@ -1,7 +1,11 @@
 import SwiftUI
 
-private let rowHeight: CGFloat = 28
-private let laneWidth: CGFloat = 16
+private let rowHeight: CGFloat = 36
+private let laneWidth: CGFloat = 26
+private let lineWidth: CGFloat = 3
+private let nodeRadius: CGFloat = 13
+private let graphInset: CGFloat = 10
+private func laneX(_ c: Int) -> CGFloat { CGFloat(c) * laneWidth + laneWidth / 2 + graphInset }
 private let maxLanes = 18
 
 struct GraphView: View {
@@ -11,7 +15,7 @@ struct GraphView: View {
     var body: some View {
         let showGraph = store.searchIDs == nil
         let lanes = min(max(store.maxWidth, 1), maxLanes)
-        let graphWidth = showGraph ? CGFloat(lanes) * laneWidth + 12 : 0
+        let graphWidth = showGraph ? CGFloat(lanes) * laneWidth + graphInset * 2 : 0
 
         GeometryReader { geo in
         // Drop secondary columns as the pane narrows so the message stays readable.
@@ -81,14 +85,14 @@ struct WIPRow: View {
         HStack(spacing: 0) {
             Spacer().frame(width: refsWidth + 10)
             Canvas { ctx, size in
-                let x = CGFloat(column) * laneWidth + laneWidth / 2 + 6
+                let x = laneX(column)
                 let mid = size.height / 2
                 var line = Path()
-                line.move(to: CGPoint(x: x, y: mid + 7))
+                line.move(to: CGPoint(x: x, y: mid + nodeRadius))
                 line.addLine(to: CGPoint(x: x, y: size.height))
-                ctx.stroke(line, with: .color(.secondary), style: StrokeStyle(lineWidth: 2, dash: [3, 3]))
-                let r = CGRect(x: x - 7, y: mid - 7, width: 14, height: 14)
-                ctx.stroke(Path(ellipseIn: r), with: .color(.secondary), style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+                ctx.stroke(line, with: .color(.secondary.opacity(0.8)), style: StrokeStyle(lineWidth: lineWidth, dash: [3, 4]))
+                let r = CGRect(x: x - nodeRadius + 1, y: mid - nodeRadius + 1, width: 2 * nodeRadius - 2, height: 2 * nodeRadius - 2)
+                ctx.stroke(Path(ellipseIn: r), with: .color(.secondary), style: StrokeStyle(lineWidth: 2, dash: [3, 2.5]))
             }
             .frame(width: graphWidth)
             HStack(spacing: 10) {
@@ -118,11 +122,18 @@ struct CommitRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            RefPills(refs: row.refs, color: Palette.lane(row.color))
-                .frame(width: cols.refs, alignment: .leading)
-                .padding(.leading, 10)
+            HStack(spacing: 0) {
+                RefPills(refs: row.refs, color: Palette.lane(row.color))
+                    .layoutPriority(1)
+                if showGraph, !row.refs.isEmpty {
+                    // Connector from the label to its commit, continued inside the graph cell.
+                    Rectangle().fill(Palette.lane(row.color)).frame(height: 2).frame(minWidth: 6)
+                }
+            }
+            .frame(width: cols.refs, alignment: .leading)
+            .padding(.leading, 10)
             if showGraph {
-                GraphCell(row: row)
+                GraphCell(row: row, isHead: row.refs.contains { $0.isCurrent || $0.kind == "head" })
                     .frame(width: graphWidth, height: rowHeight)
                     .clipped()
             }
@@ -136,8 +147,24 @@ struct CommitRow: View {
         }
         .font(.system(size: 12.5))
         .frame(height: rowHeight)
+        .background(alignment: .leading) { band }
         .contentShape(Rectangle())
-        .rowHighlight(selected: selected)
+        .rowHighlight()
+    }
+
+    /// The branch-coloured band behind each commit: it starts at the commit's node
+    /// and runs across the row, stronger when the row is selected.
+    private var band: some View {
+        let start = 10 + cols.refs + (showGraph ? laneX(row.column) : 0)
+        let color = Palette.lane(row.color)
+        return HStack(spacing: 0) {
+            Color.clear.frame(width: start)
+            UnevenRoundedRectangle(topLeadingRadius: (rowHeight - 6) / 2, bottomLeadingRadius: (rowHeight - 6) / 2)
+                .fill(LinearGradient(colors: [color.opacity(selected ? 0.36 : 0.16), color.opacity(selected ? 0.22 : 0.05)],
+                                     startPoint: .leading, endPoint: .trailing))
+                .padding(.vertical, 3)
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -184,8 +211,10 @@ struct RefPills: View {
             if all.count > 1 {
                 Text("+\(all.count - 1)")
                     .font(.system(size: 10, weight: .bold))
-                    .padding(.horizontal, 5).padding(.vertical, 2)
-                    .background(Capsule().fill(color.opacity(0.25)))
+                    .foregroundStyle(Color.black.opacity(0.82))
+                    .padding(.horizontal, 6)
+                    .frame(height: 22)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.55)))
                     .help(all.dropFirst().map(\.name).joined(separator: "\n"))
             }
         }
@@ -200,57 +229,87 @@ struct RefPills: View {
             if p.local { Image(systemName: "laptopcomputer").font(.system(size: 8)) }
             if p.remote { Image(systemName: "cloud.fill").font(.system(size: 8)) }
         }
-        .font(.system(size: 11, weight: p.current ? .bold : .medium))
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(p.tag ? 0.18 : 0.30)))
-        .overlay(RoundedRectangle(cornerRadius: 4).stroke(color.opacity(0.8), lineWidth: p.current ? 1.2 : 0))
+        .font(.system(size: 11, weight: p.current ? .bold : .semibold))
+        .foregroundStyle(p.tag ? Color.primary : Color.black.opacity(0.82))
+        .padding(.horizontal, 7)
+        .frame(height: 22)
+        .background(RoundedRectangle(cornerRadius: 4).fill(p.tag ? color.opacity(0.16) : color.opacity(p.current ? 1 : 0.78)))
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(p.current ? Color.white.opacity(0.85) : color.opacity(p.tag ? 0.8 : 0), lineWidth: p.current ? 1.5 : 1))
         .help(p.name)
     }
 }
 
 struct GraphCell: View {
     let row: GraphRow
+    var isHead = false
 
     var body: some View {
         let avatar = Prefs.avatars ? AvatarStore.shared.image(for: row.email) : nil
         Canvas { ctx, size in
             let h = size.height
             let mid = h / 2
-            func x(_ c: Int) -> CGFloat { CGFloat(c) * laneWidth + laneWidth / 2 + 6 }
+            let bg = Color(nsColor: .textBackgroundColor)
+            let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+
+            // Lane changes bend with a rounded elbow inside the half row.
             func segment(_ e: Edge, _ y0: CGFloat, _ y1: CGFloat) {
                 var p = Path()
-                let a = CGPoint(x: x(e.from), y: y0)
-                let b = CGPoint(x: x(e.to), y: y1)
+                let a = CGPoint(x: laneX(e.from), y: y0)
+                let b = CGPoint(x: laneX(e.to), y: y1)
                 p.move(to: a)
                 if e.from == e.to {
                     p.addLine(to: b)
+                } else if y0 == 0 && e.to == row.column {
+                    // Merging in: come down the side lane, then turn into the commit.
+                    p.addQuadCurve(to: b, control: CGPoint(x: a.x, y: b.y))
+                } else if y0 == mid && e.from == row.column {
+                    // Branching off: leave the commit sideways, then turn down.
+                    p.addQuadCurve(to: b, control: CGPoint(x: b.x, y: a.y))
                 } else {
-                    let dy = y1 - y0
-                    p.addCurve(to: b, control1: CGPoint(x: a.x, y: y0 + dy * 0.75), control2: CGPoint(x: b.x, y: y1 - dy * 0.75))
+                    p.addCurve(to: b, control1: CGPoint(x: a.x, y: (y0 + y1) / 2), control2: CGPoint(x: b.x, y: (y0 + y1) / 2))
                 }
-                ctx.stroke(p, with: .color(Palette.lane(e.color)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                ctx.stroke(p, with: .color(Palette.lane(e.color)), style: style)
             }
-            for e in row.top { segment(e, 0, mid) }
-            for e in row.bottom { segment(e, mid, h) }
-
-            let cx = x(row.column)
+            let cx = laneX(row.column)
             let color = Palette.lane(row.color)
+
+            // Connector from the branch label, underneath the lanes it crosses.
+            if !row.refs.isEmpty {
+                var p = Path()
+                p.move(to: CGPoint(x: 0, y: mid))
+                p.addLine(to: CGPoint(x: cx, y: mid))
+                ctx.stroke(p, with: .color(color), lineWidth: 2)
+            }
+
+            // Pass-through lanes first, then the lines touching this commit on top.
+            let touches = { (e: Edge) in e.from == row.column || e.to == row.column }
+            for e in row.top where !touches(e) { segment(e, 0, mid) }
+            for e in row.bottom where !touches(e) { segment(e, mid, h) }
+            for e in row.top where touches(e) { segment(e, 0, mid) }
+            for e in row.bottom where touches(e) { segment(e, mid, h) }
+
             if row.parents.count > 1 {
-                let r = CGRect(x: cx - 4.5, y: mid - 4.5, width: 9, height: 9)
+                // Merge commits are small, so the branch lines read first.
+                let r = CGRect(x: cx - 7, y: mid - 7, width: 14, height: 14)
+                ctx.fill(Path(ellipseIn: r.insetBy(dx: -2.5, dy: -2.5)), with: .color(bg))
                 ctx.fill(Path(ellipseIn: r), with: .color(color))
-            } else if let avatar {
-                let r = CGRect(x: cx - 9, y: mid - 9, width: 18, height: 18)
+                return
+            }
+            let r = CGRect(x: cx - nodeRadius, y: mid - nodeRadius, width: nodeRadius * 2, height: nodeRadius * 2)
+            if isHead {
+                ctx.fill(Path(ellipseIn: r.insetBy(dx: -6, dy: -6)), with: .color(color.opacity(0.22)))
+            }
+            // A ring of background separates the node from the lines behind it.
+            ctx.fill(Path(ellipseIn: r.insetBy(dx: -2, dy: -2)), with: .color(bg))
+            ctx.fill(Path(ellipseIn: r), with: .color(color))
+            let inner = r.insetBy(dx: 2.5, dy: 2.5)
+            if let avatar {
                 ctx.drawLayer { layer in
-                    layer.clip(to: Path(ellipseIn: r))
-                    layer.draw(Image(nsImage: avatar), in: r)
+                    layer.clip(to: Path(ellipseIn: inner))
+                    layer.draw(Image(nsImage: avatar), in: inner)
                 }
-                ctx.stroke(Path(ellipseIn: r.insetBy(dx: -1, dy: -1)), with: .color(color), lineWidth: 2)
             } else {
-                let r = CGRect(x: cx - 8, y: mid - 8, width: 16, height: 16)
-                ctx.fill(Path(ellipseIn: r), with: .color(color))
-                ctx.stroke(Path(ellipseIn: r), with: .color(.black.opacity(0.25)), lineWidth: 1)
-                ctx.draw(Text(Fmt.initials(row.author).prefix(1)).font(.system(size: 9, weight: .heavy)).foregroundColor(.white), at: CGPoint(x: cx, y: mid))
+                ctx.draw(Text(Fmt.initials(row.author)).font(.system(size: 10, weight: .heavy)).foregroundColor(.black.opacity(0.78)), at: CGPoint(x: cx, y: mid))
             }
         }
     }

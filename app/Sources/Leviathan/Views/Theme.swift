@@ -83,14 +83,15 @@ struct SectionHeader<Trailing: View>: View {
 struct HoverHighlight: ViewModifier {
     @State private var hovering = false
     var selected: Bool
+    var tint: Color = .accentColor
 
     func body(content: Content) -> some View {
         content
-            .background(selected ? Color.accentColor.opacity(0.22) : hovering ? Color.primary.opacity(0.05) : .clear)
+            .background(selected ? tint.opacity(0.22) : hovering ? Color.primary.opacity(0.05) : .clear)
             .onHover { hovering = $0 }
     }
 }
 
 extension View {
-    func rowHighlight(selected: Bool = false) -> some View { modifier(HoverHighlight(selected: selected)) }
+    func rowHighlight(selected: Bool = false, tint: Color = .accentColor) -> some View { modifier(HoverHighlight(selected: selected, tint: tint)) }
 }
