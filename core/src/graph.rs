@@ -129,45 +129,35 @@ pub fn layout(commits: &[(Oid, Vec<Oid>)]) -> Vec<(usize, usize, Vec<Edge>, Vec<
         }
 
         let mut bottom = Vec::new();
-        let mut assigned: Vec<usize> = Vec::new();
+        // Lanes whose downward segment is already drawn by an elbow this row.
+        let mut occupied: Vec<usize> = Vec::new();
         if parents.is_empty() {
             lanes[col] = None;
         } else {
-            let p0 = parents[0];
-            if let Some(j) = lanes.iter().position(|l| *l == Some(p0)) {
-                if j > col {
-                    // The parent is already expected further right: keep this line
-                    // straight and bring that lane over instead, so first-parent
-                    // history (e.g. main) never drifts sideways.
-                    lanes[col] = Some(p0);
-                    lanes[j] = None;
-                    assigned.push(col);
-                    bottom.push(Edge { from: col, to: col, color });
-                    bottom.push(Edge { from: j, to: col, color: colors[j] });
-                } else {
-                    lanes[col] = None;
-                    bottom.push(Edge { from: col, to: j, color });
-                }
-            } else {
-                lanes[col] = Some(p0);
-                assigned.push(col);
-                bottom.push(Edge { from: col, to: col, color });
-            }
+            // First parent continues straight down this lane. If another lane
+            // already expects that commit, keep both: they meet at the branch
+            // point, where the side lane corners in. Joining here instead would
+            // bend the branch at the child.
+            lanes[col] = Some(parents[0]);
+            bottom.push(Edge { from: col, to: col, color });
             for p in &parents[1..] {
                 if let Some(j) = lanes.iter().position(|l| *l == Some(*p)) {
-                    bottom.push(Edge { from: col, to: j, color: colors[j] });
+                    if j != col && !occupied.contains(&j) {
+                        occupied.push(j);
+                        bottom.push(Edge { from: col, to: j, color: colors[j] });
+                    }
                 } else {
                     let j = free_slot(&mut lanes, &mut colors);
                     lanes[j] = Some(*p);
                     colors[j] = next_color;
                     next_color += 1;
-                    assigned.push(j);
+                    occupied.push(j);
                     bottom.push(Edge { from: col, to: j, color: colors[j] });
                 }
             }
         }
         for (i, l) in lanes.iter().enumerate() {
-            if l.is_some() && i != col && !assigned.contains(&i) {
+            if l.is_some() && i != col && !occupied.contains(&i) {
                 bottom.push(Edge { from: i, to: i, color: colors[i] });
             }
         }
@@ -311,9 +301,28 @@ mod tests {
         assert_eq!(l[0].3, vec![Edge { from: 0, to: 0, color: 0 }, Edge { from: 0, to: 1, color: 1 }]);
         assert_eq!(l[1].0, 0);
         assert_eq!(l[2].0, 1);
-        // commit 2 flows back into lane 0 where commit 1 is already expected
-        assert_eq!(l[2].3, vec![Edge { from: 1, to: 0, color: 1 }, Edge { from: 0, to: 0, color: 0 }]);
+        // commit 2 keeps its lane; the corner into lane 0 is at the branch point (commit 1)
+        assert_eq!(l[2].3, vec![Edge { from: 1, to: 1, color: 1 }, Edge { from: 0, to: 0, color: 0 }]);
         assert_eq!(l[3].0, 0);
+        assert_eq!(l[3].2, vec![Edge { from: 0, to: 0, color: 0 }, Edge { from: 1, to: 0, color: 1 }]);
+    }
+
+    #[test]
+    fn branch_stays_vertical_until_the_branch_point() {
+        // main B -> A, feature D -> C -> A. The feature lane runs straight
+        // through D and C and only corners into A.
+        let c = vec![
+            (oid(2), vec![oid(1)]),
+            (oid(4), vec![oid(3)]),
+            (oid(3), vec![oid(1)]),
+            (oid(1), vec![]),
+        ];
+        let l = layout(&c);
+        assert_eq!(l[1].0, 1, "feature tip gets its own lane");
+        assert_eq!(l[2].0, 1, "feature commit stays in that lane");
+        assert!(l[2].3.iter().any(|e| e.from == 1 && e.to == 1));
+        assert_eq!(l[3].0, 0);
+        assert_eq!(l[3].2, vec![Edge { from: 0, to: 0, color: 0 }, Edge { from: 1, to: 0, color: 1 }]);
     }
 
     #[test]
