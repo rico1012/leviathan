@@ -286,19 +286,7 @@ struct CommitDetailPanel: View {
                     }
                     .font(.callout.monospacedDigit())
 
-                    VStack(spacing: 0) {
-                        ForEach(d.files) { f in
-                            CommitFileRow(file: f, selected: store.center == .diff && store.diffSource == .commit(id: d.id, file: f.path)) {
-                                store.openDiff(.commit(id: d.id, file: f.path))
-                            }
-                            .contextMenu {
-                                Button("Blame") { store.openBlame(f.path) }
-                                Button("File History") { store.openHistory(f.path) }
-                                Button("Open File") { store.openFile(f.path) }
-                                Button("Copy Path") { store.copy(f.path) }
-                            }
-                        }
-                    }
+                    CommitFileBrowser(store: store, commitID: d.id, files: d.files)
                 }
                 .padding(14)
             }
@@ -308,22 +296,198 @@ struct CommitDetailPanel: View {
     }
 }
 
+/// Path list or folder tree for the files in a commit.
+struct CommitFileBrowser: View {
+    let store: RepoStore
+    let commitID: String
+    let files: [FileStat]
+    @AppStorage("commitFileLayout") private var layout = "path"
+    @State private var preparedFor = ""
+    @State private var expanded: Set<String> = []
+
+    var body: some View {
+        let tree = commitFileTree(files)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Spacer(minLength: 0)
+                Picker("File list", selection: $layout) {
+                    Label("Path", systemImage: "list.bullet").tag("path")
+                    Label("Tree", systemImage: "list.bullet.indent").tag("tree")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 168)
+                Spacer(minLength: 0)
+            }
+            .controlSize(.small)
+
+            if layout == "tree" {
+                Button("Expand All") { expanded = directoryPaths(in: files) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                VStack(spacing: 0) {
+                    ForEach(visibleRows(tree, depth: 0)) { row in
+                        if let file = row.node.file {
+                            fileRow(file, indent: CGFloat(row.depth) * 14 + 12)
+                        } else {
+                            folderRow(row)
+                        }
+                    }
+                }
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(files) { f in fileRow(f) }
+                }
+            }
+        }
+        .onChange(of: commitID, initial: true) { _, id in
+            guard preparedFor != id else { return }
+            preparedFor = id
+            expanded = directoryPaths(in: files)
+        }
+    }
+
+    private func fileRow(_ file: FileStat, indent: CGFloat = 0) -> some View {
+        CommitFileRow(file: file, selected: store.center == .diff && store.diffSource == .commit(id: commitID, file: file.path), showDirectory: indent == 0, indent: indent) {
+            store.openDiff(.commit(id: commitID, file: file.path))
+        }
+        .contextMenu {
+            Button("Blame") { store.openBlame(file.path) }
+            Button("File History") { store.openHistory(file.path) }
+            Button("Open File") { store.openFile(file.path) }
+            Button("Copy Path") { store.copy(file.path) }
+        }
+    }
+
+    private func folderRow(_ row: CommitFileRowModel) -> some View {
+        let open = expanded.contains(row.node.path)
+        return HStack(spacing: 4) {
+            Image(systemName: open ? "chevron.down" : "chevron.right")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 12)
+            Text(row.node.name).lineLimit(1)
+            Spacer(minLength: 4)
+            Image(systemName: "pencil")
+                .font(.system(size: 10))
+                .foregroundStyle(Palette.modified)
+            Text("\(row.node.fileCount)")
+                .foregroundStyle(.secondary)
+        }
+        .font(.system(size: 12.5).monospacedDigit())
+        .padding(.leading, 6 + CGFloat(row.depth) * 14)
+        .padding(.trailing, 6)
+        .frame(height: 26)
+        .contentShape(Rectangle())
+        .rowHighlight()
+        .onTapGesture {
+            if open { expanded.remove(row.node.path) } else { expanded.insert(row.node.path) }
+        }
+    }
+
+    private func visibleRows(_ nodes: [CommitFileNode], depth: Int) -> [CommitFileRowModel] {
+        var rows: [CommitFileRowModel] = []
+        for node in nodes {
+            rows.append(CommitFileRowModel(node: node, depth: depth))
+            if node.file == nil, expanded.contains(node.path) {
+                rows.append(contentsOf: visibleRows(node.children, depth: depth + 1))
+            }
+        }
+        return rows
+    }
+}
+
+private struct CommitFileRowModel: Identifiable {
+    let node: CommitFileNode
+    let depth: Int
+    var id: String { node.path }
+}
+
+private struct CommitFileNode {
+    var name: String
+    var path: String
+    var file: FileStat?
+    var children: [CommitFileNode]
+
+    var fileCount: Int {
+        if file != nil { return 1 }
+        return children.reduce(0) { $0 + $1.fileCount }
+    }
+}
+
+private func commitFileTree(_ files: [FileStat]) -> [CommitFileNode] {
+    var root = CommitFileNode(name: "", path: "", file: nil, children: [])
+    for file in files {
+        let parts = file.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard !parts.isEmpty else { continue }
+        insertCommitFile(file, parts: parts, into: &root, prefix: "")
+    }
+    return sortedCommitNodes(root.children)
+}
+
+private func insertCommitFile(_ file: FileStat, parts: [String], into node: inout CommitFileNode, prefix: String) {
+    let name = parts[0]
+    let path = prefix.isEmpty ? name : prefix + "/" + name
+    if parts.count == 1 {
+        node.children.append(CommitFileNode(name: name, path: file.path, file: file, children: []))
+        return
+    }
+    if let i = node.children.firstIndex(where: { $0.file == nil && $0.name == name }) {
+        insertCommitFile(file, parts: Array(parts.dropFirst()), into: &node.children[i], prefix: path)
+    } else {
+        var dir = CommitFileNode(name: name, path: path, file: nil, children: [])
+        insertCommitFile(file, parts: Array(parts.dropFirst()), into: &dir, prefix: path)
+        node.children.append(dir)
+    }
+}
+
+private func sortedCommitNodes(_ nodes: [CommitFileNode]) -> [CommitFileNode] {
+    nodes.map { node in
+        var copy = node
+        copy.children = sortedCommitNodes(node.children)
+        return copy
+    }.sorted { a, b in
+        let ad = a.file == nil, bd = b.file == nil
+        if ad != bd { return ad }
+        return a.name.localizedStandardCompare(b.name) == .orderedAscending
+    }
+}
+
+private func directoryPaths(in files: [FileStat]) -> Set<String> {
+    var dirs: Set<String> = []
+    for file in files {
+        let parts = file.path.split(separator: "/", omittingEmptySubsequences: true).dropLast()
+        var path = ""
+        for part in parts {
+            path = path.isEmpty ? String(part) : path + "/" + part
+            dirs.insert(path)
+        }
+    }
+    return dirs
+}
+
 struct CommitFileRow: View {
     let file: FileStat
     let selected: Bool
+    var showDirectory = true
+    var indent: CGFloat = 0
     let open: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
             StatusIcon(status: file.status)
             Text(file.path.fileName).lineLimit(1)
-            Text(file.path.directory).lineLimit(1).truncationMode(.head).foregroundStyle(.secondary).font(.system(size: 11))
+            if showDirectory {
+                Text(file.path.directory).lineLimit(1).truncationMode(.head).foregroundStyle(.secondary).font(.system(size: 11))
+            }
             Spacer(minLength: 4)
             if file.additions > 0 { Text("+\(file.additions)").foregroundStyle(Palette.added) }
             if file.deletions > 0 { Text("−\(file.deletions)").foregroundStyle(Palette.removed) }
         }
         .font(.system(size: 12.5).monospacedDigit())
-        .padding(.horizontal, 6)
+        .padding(.leading, 6 + indent)
+        .padding(.trailing, 6)
         .frame(height: 26)
         .contentShape(Rectangle())
         .rowHighlight(selected: selected)

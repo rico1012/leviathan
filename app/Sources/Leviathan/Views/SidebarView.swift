@@ -3,6 +3,11 @@ import SwiftUI
 struct SidebarView: View {
     let store: RepoStore
     @State private var filter = ""
+    // Owned here so a refs refresh cannot pop the groups back open.
+    @AppStorage("sidebarExpanded.local") private var localExpanded = true
+    @AppStorage("sidebarExpanded.remote") private var remoteExpanded = true
+    @AppStorage("sidebarExpanded.tags") private var tagsExpanded = true
+    @AppStorage("sidebarExpanded.stashes") private var stashesExpanded = true
 
     private func matches(_ s: String) -> Bool { filter.isEmpty || s.localizedCaseInsensitiveContains(filter) }
 
@@ -14,7 +19,7 @@ struct SidebarView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
             List {
-                Section {
+                Section(isExpanded: $localExpanded) {
                     ForEach((refs?.local ?? []).filter { matches($0.name) }) { b in
                         BranchRow(branch: b, store: store)
                     }
@@ -26,22 +31,9 @@ struct SidebarView: View {
                     }
                 }
 
-                Section {
+                Section(isExpanded: $remoteExpanded) {
                     ForEach(refs?.remotes ?? []) { r in
-                        DisclosureGroup {
-                            ForEach((refs?.remote ?? []).filter { $0.remote == r.name && matches($0.name) }) { b in
-                                BranchRow(branch: b, store: store)
-                            }
-                        } label: {
-                            Label(r.name, systemImage: "cloud")
-                                .help(r.url ?? "")
-                                .contextMenu {
-                                    Button("Fetch") { store.fetch() }
-                                    if let u = r.url { Button("Copy URL") { store.copy(u) } }
-                                    Divider()
-                                    Button("Remove Remote…", role: .destructive) { store.removeRemote(r) }
-                                }
-                        }
+                        RemoteGroup(remote: r, branches: (refs?.remote ?? []).filter { $0.remote == r.name && matches($0.name) }, store: store)
                     }
                 } header: {
                     HStack {
@@ -55,7 +47,7 @@ struct SidebarView: View {
                     PullRequestSection(store: store, forge: forge)
                 }
 
-                Section {
+                Section(isExpanded: $tagsExpanded) {
                     ForEach((refs?.tags ?? []).filter { matches($0.name) }.reversed()) { t in
                         Label(t.name, systemImage: "tag")
                             .lineLimit(1)
@@ -71,7 +63,7 @@ struct SidebarView: View {
                     }
                 } header: { Label("Tags", systemImage: "tag") }
 
-                Section {
+                Section(isExpanded: $stashesExpanded) {
                     ForEach(refs?.stashes ?? []) { s in
                         VStack(alignment: .leading, spacing: 1) {
                             Text(s.message).lineLimit(1)
@@ -96,6 +88,38 @@ struct SidebarView: View {
                 }
             }
             .listStyle(.sidebar)
+        }
+    }
+}
+
+/// One remote, collapsed independently of the Remote section.
+private struct RemoteGroup: View {
+    let remote: RemoteInfo
+    let branches: [BranchInfo]
+    let store: RepoStore
+    @AppStorage private var expanded: Bool
+
+    init(remote: RemoteInfo, branches: [BranchInfo], store: RepoStore) {
+        self.remote = remote
+        self.branches = branches
+        self.store = store
+        _expanded = AppStorage(wrappedValue: true, "sidebarExpanded.remote.\(remote.name)")
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            ForEach(branches) { b in
+                BranchRow(branch: b, store: store)
+            }
+        } label: {
+            Label(remote.name, systemImage: "cloud")
+                .help(remote.url ?? "")
+                .contextMenu {
+                    Button("Fetch") { store.fetch() }
+                    if let u = remote.url { Button("Copy URL") { store.copy(u) } }
+                    Divider()
+                    Button("Remove Remote…", role: .destructive) { store.removeRemote(remote) }
+                }
         }
     }
 }

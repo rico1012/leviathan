@@ -3,6 +3,7 @@ import SwiftUI
 private let rowHeight: CGFloat = 36
 private let laneWidth: CGFloat = 26
 private let lineWidth: CGFloat = 3
+private let elbowRadius: CGFloat = 5
 private let nodeRadius: CGFloat = 13
 private let graphInset: CGFloat = 10
 private func laneX(_ c: Int) -> CGFloat { CGFloat(c) * laneWidth + laneWidth / 2 + graphInset }
@@ -251,22 +252,28 @@ struct GraphCell: View {
             let bg = Color(nsColor: .textBackgroundColor)
             let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
 
-            // Lane changes bend with a rounded elbow inside the half row.
+            // Orthogonal elbows: straight along a lane, tight corner, straight across.
+            // Joining a commit (top half) comes down the side lane and turns in.
+            // Leaving a commit (bottom half) goes out sideways, then down the lane.
             func segment(_ e: Edge, _ y0: CGFloat, _ y1: CGFloat) {
                 var p = Path()
                 let a = CGPoint(x: laneX(e.from), y: y0)
                 let b = CGPoint(x: laneX(e.to), y: y1)
                 p.move(to: a)
-                if e.from == e.to {
+                if abs(a.x - b.x) < 0.5 {
                     p.addLine(to: b)
-                } else if y0 == 0 && e.to == row.column {
-                    // Merging in: come down the side lane, then turn into the commit.
-                    p.addQuadCurve(to: b, control: CGPoint(x: a.x, y: b.y))
-                } else if y0 == mid && e.from == row.column {
-                    // Branching off: leave the commit sideways, then turn down.
-                    p.addQuadCurve(to: b, control: CGPoint(x: b.x, y: a.y))
                 } else {
-                    p.addCurve(to: b, control1: CGPoint(x: a.x, y: (y0 + y1) / 2), control2: CGPoint(x: b.x, y: (y0 + y1) / 2))
+                    let verticalFirst = y0 == 0
+                    let corner = verticalFirst ? CGPoint(x: a.x, y: b.y) : CGPoint(x: b.x, y: a.y)
+                    let legIn = hypot(corner.x - a.x, corner.y - a.y)
+                    let legOut = hypot(b.x - corner.x, b.y - corner.y)
+                    let r = min(elbowRadius, legIn / 2, legOut / 2)
+                    if r >= 1 {
+                        p.addArc(tangent1End: corner, tangent2End: b, radius: r)
+                    } else {
+                        p.addLine(to: corner)
+                    }
+                    p.addLine(to: b)
                 }
                 ctx.stroke(p, with: .color(Palette.lane(e.color)), style: style)
             }

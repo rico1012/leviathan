@@ -5,9 +5,10 @@ import SwiftUI
 struct PullRequestSection: View {
     let store: RepoStore
     let forge: ForgeStatus
+    @AppStorage("sidebarExpanded.pullRequests") private var expanded = true
 
     var body: some View {
-        Section {
+        Section(isExpanded: $expanded) {
             if forge.installed != true {
                 Hint(text: "Install the \(forge.name) CLI to see \(forge.noun.lowercased())s:", code: "brew install \(forge.cli ?? "gh")")
             } else if forge.authenticated != true {
@@ -159,9 +160,10 @@ struct CreatePRSheet: View {
 
 struct SubmoduleSection: View {
     let store: RepoStore
+    @AppStorage("sidebarExpanded.submodules") private var expanded = true
 
     var body: some View {
-        Section {
+        Section(isExpanded: $expanded) {
             ForEach(store.submodules) { s in
                 HStack(spacing: 6) {
                     Image(systemName: icon(s.state)).foregroundStyle(color(s.state)).font(.system(size: 11))
@@ -228,9 +230,10 @@ struct SubmoduleSection: View {
 struct LFSSection: View {
     let store: RepoStore
     let info: LFSInfo
+    @AppStorage("sidebarExpanded.lfs") private var expanded = true
 
     var body: some View {
-        Section {
+        Section(isExpanded: $expanded) {
             if !info.installed {
                 Hint(text: "This repo uses Git LFS but it isn't installed:", code: "brew install git-lfs")
             }
